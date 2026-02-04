@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Page Reader - OCR & Text-to-Speech</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    @keyframes speaking { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+    .speaking { animation: speaking 0.5s ease-in-out infinite; }
+    .highlighted-line { background: #fef08a; border-radius: 4px; padding: 2px 4px; }
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: #1f2937; }
+    ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+    @media print { .no-print { display: none !important; } }
+  </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+  <!-- Header -->
+  <header class="no-print bg-gradient-to-r from-purple-600 to-blue-600 shadow-lg">
+    <div class="container mx-auto px-4 py-4 flex items-center justify-between">
+      <h1 class="text-2xl font-bold flex items-center gap-3">
+        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+        </svg>
+        Page Reader
+      </h1>
+      <div class="flex items-center gap-2">
+        <span id="ocr-status" class="text-sm px-3 py-1 rounded-full bg-gray-700 text-gray-300">Ready</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="flex flex-col lg:flex-row min-h-screen">
+    <!-- Sidebar -->
+    <aside class="no-print lg:w-80 bg-gray-800 border-r border-gray-700 p-4 flex flex-col">
+      <!-- Google TTS API Key -->
+      <div class="mb-4 p-4 bg-gray-700/50 rounded-lg">
+        <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+          Google TTS API Key
+        </label>
+        <input type="password" id="google-api-key" 
+               placeholder="Paste your Google Cloud API key..."
+               class="w-full bg-gray-700 border border-gray-600 px-3 py-2 rounded-lg text-sm focus:ring-2 focus:ring-purple-500">
+        <p class="text-xs text-gray-500 mt-2">
+          <a href="https://cloud.google.com/text-to-speech/docs/quickstart-client-libraries#create_a_cloud_project" 
+             target="_blank" class="text-purple-400 hover:underline">Get your API key</a>
+          or use built-in voices
+        </p>
+      </div>
+
+      <!-- Voice Selection -->
+      <div class="mb-4 p-4 bg-gray-700/50 rounded-lg">
+        <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+          Character Voice
+        </label>
+        <select id="voice-select" class="w-full bg-gray-700 border border-gray-600 px-3 py-2 rounded-lg text-sm">
+          <optgroup label="Google Cloud (API Required)">
+            <option value="en-US-Neural2-C">🎭 Storyteller (Neural)</option>
+            <option value="en-GB-Neural2-B">📖 British Narrator</option>
+            <option value="en-US-Studio-M">🎬 Movie Trailer</option>
+            <option value="en-US-Wavenet-D">🌟 Casual Host</option>
+          </optgroup>
+          <optgroup label="Built-in (Free)">
+            <option value="browser-default">🔊 Browser Default</option>
+          </optgroup>
+        </select>
+      </div>
+
+      <!-- Speed Control -->
+      <div class="mb-4 p-4 bg-gray-700/50 rounded-lg">
+        <label class="block text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">
+          Reading Speed: <span id="speed-value">1.0x</span>
+        </label>
+        <input type="range" id="speed-control" min="0.5" max="2" step="0.1" value="1" 
+               class="w-full h-2 bg-gray-600 rounded-lg appearance-none cursor-pointer">
+      </div>
+
+      <!-- Upload Zone -->
+      <div id="drop-zone" class="mb-4 border-2 border-dashed border-gray-600 rounded-lg p-8 text-center cursor-pointer hover:border-purple-500 transition-colors">
+        <svg class="w-12 h-12 mx-auto mb-3 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+        <p class="text-sm text-gray-400">Drop images or PDFs here</p>
+        <p class="text-xs text-gray-500 mt-1">PNG, JPG, WEBP, PDF</p>
+      </div>
+
+      <!-- Preview -->
+      <div id="preview-container" class="mb-4 hidden">
+        <p class="text-xs text-gray-400 mb-2">Preview:</p>
+        <img id="preview-image" class="w-full rounded-lg border border-gray-600">
+      </div>
+
+      <!-- Actions -->
+      <div class="mt-auto space-y-2">
+        <button id="ocr-btn" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-semibold py-3 px-4 rounded-lg transition-all disabled:bg-gray-600 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+          </svg>
+          Scan Text (OCR)
+        </button>
+        <button id="play-btn" class="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-3 px-4 rounded-lg transition-all disabled:bg-gray-600 disabled:cursor-not-allowed flex items-center justify-center gap-2" disabled>
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          Read Aloud
+        </button>
+        <button id="pause-btn" class="w-full bg-yellow-600 hover:bg-yellow-700 text-white font-semibold py-3 px-4 rounded-lg transition-all hidden flex items-center justify-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          Pause
+        </button>
+        <button id="stop-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-3 px-4 rounded-lg transition-all hidden flex items-center justify-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+          </svg>
+          Stop
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 p-6 lg:p-8 overflow-y-auto">
+      <!-- OCR Progress -->
+      <div id="ocr-progress" class="hidden mb-6 bg-gray-800 rounded-lg p-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-sm font-medium">Scanning text...</span>
+          <span id="ocr-percent" class="text-sm text-purple-400">0%</span>
+        </div>
+        <div class="h-2 bg-gray-700 rounded-full overflow-hidden">
+          <div id="ocr-bar" class="h-full bg-purple-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Text Output -->
+      <div id="text-container" class="bg-gray-800 rounded-lg p-6 min-h-[500px]">
+        <h2 class="text-lg font-bold text-gray-300 mb-4 flex items-center gap-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          Extracted Text
+        </h2>
+        <div id="text-content" class="text-gray-300 leading-relaxed whitespace-pre-wrap font-mono text-base">
+          <p class="text-gray-500 italic">Upload a page to extract text...</p>
+        </div>
+      </div>
+
+      <!-- Current Line Display -->
+      <div id="current-line-container" class="hidden mt-4 bg-gradient-to-r from-purple-900/50 to-blue-900/50 rounded-lg p-4 border border-purple-500/30">
+        <p class="text-xs text-gray-400 uppercase tracking-wider mb-2">Currently Reading:</p>
+        <p id="current-line" class="text-xl font-medium text-white speaking"></p>
+      </div>
+    </main>
+  </div>
+
+  <input type="file" id="file-input" accept="image/*,.pdf" multiple style="display: none">
+
+  <script>
+    // Initialize PDF.js
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // DOM Elements
+    const dom = {
+      dropZone: document.getElementById('drop-zone'),
+      fileInput: document.getElementById('file-input'),
+      ocrBtn: document.getElementById('ocr-btn'),
+      playBtn: document.getElementById('play-btn'),
+      pauseBtn: document.getElementById('pause-btn'),
+      stopBtn: document.getElementById('stop-btn'),
+      textContent: document.getElementById('text-content'),
+      previewContainer: document.getElementById('preview-container'),
+      previewImage: document.getElementById('preview-image'),
+      ocrProgress: document.getElementById('ocr-progress'),
+      ocrBar: document.getElementById('ocr-bar'),
+      ocrPercent: document.getElementById('ocr-percent'),
+      ocrStatus: document.getElementById('ocr-status'),
+      voiceSelect: document.getElementById('voice-select'),
+      googleApiKey: document.getElementById('google-api-key'),
+      speedControl: document.getElementById('speed-control'),
+      speedValue: document.getElementById('speed-value'),
+      currentLineContainer: document.getElementById('current-line-container'),
+      currentLine: document.getElementById('current-line')
+    };
+
+    let extractedLines = [];
+    let isPlaying = false;
+    let currentLineIndex = 0;
+    let speechQueue = [];
+    let currentAudio = null;
+
+    // File Upload
+    dom.dropZone.addEventListener('click', () => dom.fileInput.click());
+    dom.fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+    
+    dom.dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dom.dropZone.classList.add('border-purple-500', 'bg-gray-700/50');
+    });
+    
+    dom.dropZone.addEventListener('dragleave', () => {
+      dom.dropZone.classList.remove('border-purple-500', 'bg-gray-700/50');
+    });
+    
+    dom.dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dom.dropZone.classList.remove('border-purple-500', 'bg-gray-700/50');
+      handleFiles(e.dataTransfer.files);
+    });
+
+    async function handleFiles(files) {
+      const file = files[0];
+      if (!file) return;
+
+      if (file.type === 'application/pdf') {
+        // Convert PDF to image
+        dom.ocrStatus.textContent = 'Converting PDF...';
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
+        const page = await pdf.getPage(1);
+        
+        const scale = 2;
+        const viewport = page.getViewport({ scale });
+        
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        
+        await page.render({ canvasContext: context, viewport }).promise;
+        
+        dom.previewImage.src = canvas.toDataURL('image/png');
+      } else {
+        // Image file
+        dom.previewImage.src = URL.createObjectURL(file);
+      }
+      
+      dom.previewContainer.classList.remove('hidden');
+      dom.ocrStatus.textContent = 'Ready to scan';
+    }
+
+    // OCR Processing
+    dom.ocrBtn.addEventListener('click', async () => {
+      if (!dom.previewImage.src) {
+        alert('Please upload an image first');
+        return;
+      }
+
+      dom.ocrProgress.classList.remove('hidden');
+      dom.ocrBtn.disabled = true;
+      dom.ocrStatus.textContent = 'Scanning...';
+
+      try {
+        const result = await Tesseract.recognize(dom.previewImage, 'eng', {
+          logger: (m) => {
+            if (m.status === 'recognizing text') {
+              const percent = Math.round(m.progress * 100);
+              dom.ocrBar.style.width = percent + '%';
+              dom.ocrPercent.textContent = percent + '%';
+            }
+          }
+        });
+
+        const text = result.data.text;
+        extractedLines = text.split('\n').filter(line => line.trim());
+        
+        displayText(extractedLines);
+        
+        dom.ocrStatus.textContent = `Found ${extractedLines.length} lines`;
+        dom.playBtn.disabled = false;
+      } catch (error) {
+        console.error('OCR Error:', error);
+        alert('Error during OCR: ' + error.message);
+      } finally {
+        dom.ocrProgress.classList.add('hidden');
+        dom.ocrBtn.disabled = false;
+      }
+    });
+
+    function displayText(lines) {
+      dom.textContent.innerHTML = lines.map((line, i) => 
+        `<span class="line-item" data-index="${i}">${escapeHtml(line)}</span>`
+      ).join('\n');
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    // Speed Control
+    dom.speedControl.addEventListener('input', (e) => {
+      dom.speedValue.textContent = e.target.value + 'x';
+    });
+
+    // Playback Controls
+    dom.playBtn.addEventListener('click', startPlayback);
+    dom.pauseBtn.addEventListener('click', pausePlayback);
+    dom.stopBtn.addEventListener('click', stopPlayback);
+
+    async function startPlayback() {
+      if (extractedLines.length === 0) return;
+      
+      isPlaying = true;
+      updateButtons();
+      
+      constApiKey = dom.googleApiKey.value;
+      const voice = dom.voiceSelect.value;
+      const useGoogleApi = voice !== 'browser-default' && tempApiKey && tempApiKey !== 'browser-default';
+      
+      dom.currentLineContainer.classList.remove('hidden');
+      
+      for (let i = currentLineIndex; i < extractedLines.length; i++) {
+        if (!isPlaying) break;
+        
+        currentLineIndex = i;
+        await speakLine(extractedLines[i], i, useGoogleApi, voice);
+      }
+      
+      if (currentLineIndex >= extractedLines.length) {
+        stopPlayback();
+      }
+    }
+
+    async function speakLine(text, index, useGoogleApi, voice) {
+      // Highlight current line
+      const lineElements = dom.textContent.querySelectorAll('.line-item');
+      lineElements.forEach((el, i) => {
+        el.classList.toggle('highlighted-line', i === index);
+      });
+      
+      dom.currentLine.textContent = text;
+      
+      if (useGoogleApi && tempApiKey && voice !== 'browser-default') {
+        // Use Google Cloud TTS
+        await speakWithGoogle(text, voice);
+      } else {
+        // Use Web Speech API (built-in)
+        await speakWithBrowser(text);
+      }
+    }
+
+    function speakWithBrowser(text) {
+      return new Promise((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = parseFloat(dom.speedControl.value);
+        
+        window.speechSynthesis.speak(utterance);
+        
+        utterance.onend = resolve;
+        utterance.onerror = resolve;
+      });
+    }
+
+    async function speakWithGoogle(text, voice) {
+      const apiKey = dom.googleApiKey.value;
+      if (!apiKey) {
+        // Fallback to browser if no API key
+        await speakWithBrowser(text);
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `https://texttospeech.googleapis.com/v1/text:synthesize?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              input: { text },
+              voice: {
+                languageCode: voice.split('-')[0] + '-' + voice.split('-')[1],
+                name: voice
+              },
+              audioConfig: {
+                speakingRate: parseFloat(dom.speedControl.value),
+                audioEncoding: 'MP3'
+              }
+            })
+          }
+        );
+
+        const data = await response.json();
+        
+        if (data.audioContent) {
+          const audio = new Audio('data:audio/mp3;base64,' + data.audioContent);
+          currentAudio = audio;
+          await new Promise((resolve) => {
+            audio.onended = resolve;
+            audio.onerror = resolve;
+            audio.play();
+          });
+        } else {
+          // Fallback to browser
+          await speakWithBrowser(text);
+        }
+      } catch (error) {
+        console.error('Google TTS Error:', error);
+        await speakWithBrowser(text);
+      }
+    }
+
+    function pausePlayback() {
+      if (currentAudio) {
+        currentAudio.pause();
+      } else {
+        window.speechSynthesis.pause();
+      }
+      isPlaying = false;
+      dom.pauseBtn.classList.add('hidden');
+      dom.playBtn.classList.remove('hidden');
+      dom.playBtn.textContent = 'Resume';
+    }
+
+    function stopPlayback() {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+      window.speechSynthesis.cancel();
+      
+      isPlaying = false;
+      currentLineIndex = 0;
+      updateButtons();
+      
+      dom.currentLineContainer.classList.add('hidden');
+      
+      // Remove highlights
+      const lineElements = dom.textContent.querySelectorAll('.line-item');
+      lineElements.forEach(el => el.classList.remove('highlighted-line'));
+    }
+
+    function updateButtons() {
+      dom.playBtn.classList.toggle('hidden', isPlaying);
+      dom.pauseBtn.classList.toggle('hidden', !isPlaying);
+      dom.stopBtn.classList.toggle('hidden', !isPlaying);
+      
+      if (isPlaying) {
+        dom.playBtn.textContent = 'Read Aloud';
+      }
+    }
+
+    // Load saved Google API key
+    const savedKey = localStorage.getItem('google-tts-key');
+    if (savedKey) dom.googleApiKey.value = savedKey;
+    
+    dom.googleApiKey.addEventListener('change', () => {
+      localStorage.setItem('google-tts-key', dom.googleApiKey.value);
+    });
+
+    // Fix variable name
+    var tempApiKey = savedKey || '';
+    dom.googleApiKey.addEventListener('input', () => {
+      tempApiKey = dom.googleApiKey.value;
+    });
+  </script>
+</body>
+</html>
